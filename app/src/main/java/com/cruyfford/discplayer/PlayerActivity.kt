@@ -100,6 +100,8 @@ class PlayerActivity : Activity() {
     private var nextCancelled = false
     private var countdown = 0
     private var externalSubs = false
+    /** The text subtitle file now shown (downloaded, translated or re-timed), for timing fixes. */
+    private var subFile: java.io.File? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideOverlay = Runnable {
@@ -212,10 +214,11 @@ class PlayerActivity : Activity() {
                         autoSubsDone = true
                         val off = intent.getStringExtra("subtitle_language") == "إيقاف"
                         if (!menuMode && !off) OnlineSubs.saved(this, title)?.let { f ->
-                            externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+                            externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true); subFile = f
                             DLog.add("subtitle file loaded: ${f.name} ($externalSubs)")
                         }
                         handler.postDelayed({ autoSelectArabic() }, 2500)
+                        if (intent.getBooleanExtra("autosync", false)) handler.postDelayed({ syncSource()?.let { autoSync(it) } }, 12000)
                     }
                     scheduleHide()
                 }
@@ -764,12 +767,12 @@ class PlayerActivity : Activity() {
         if (!menuMode) {
             section(L.s("من الإنترنت (OpenSubtitles)", "Online (OpenSubtitles)"))
             val apply: (java.io.File) -> Unit = { f ->
-                externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+                externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true); subFile = f
                 Toast.makeText(this, if (externalSubs) L.s("تم تحميل الترجمة ✓", "Subtitles loaded ✓") else L.s("تعذّر تشغيل ملف الترجمة", "Couldn't load the subtitle file"), Toast.LENGTH_LONG).show()
                 if (panel.visibility == View.VISIBLE) renderPanel(false)
             }
-            item(L.s("⇩  تحميل ترجمة عربية", "⇩  Download Arabic subtitles"), false) { OnlineSubs.pick(this, searchName(), "ar", title, done = apply) }
-            item(L.s("⇩  تحميل ترجمة إنجليزية", "⇩  Download English subtitles"), false) { OnlineSubs.pick(this, searchName(), "en", title, done = apply) }
+            item(L.s("⇩  تحميل ترجمة عربية", "⇩  Download Arabic subtitles"), false) { OnlineSubs.pick(this, searchName(), "ar", title, video = videoFile(), done = apply) }
+            item(L.s("⇩  تحميل ترجمة إنجليزية", "⇩  Download English subtitles"), false) { OnlineSubs.pick(this, searchName(), "en", title, video = videoFile(), done = apply) }
             section(L.s("ترجمة عربية تلقائية", "Automatic Arabic"))
             note(L.s("يترجم ملف الترجمة الإنجليزي (بجانب الفيلم أو المحمّل) إلى العربي، ولو ما فيه يحمّل الإنجليزي ويترجمه. ترجمات DVD الأصلية صور فما تنترجم.",
                 "Translates the English subtitle file (next to the film or downloaded) into Arabic; if there is none it downloads English first. Original DVD subtitles are pictures and can't be translated."))
@@ -782,6 +785,11 @@ class PlayerActivity : Activity() {
             }
         }
         section(L.s("مزامنة الترجمة", "Subtitle sync"))
+        val syncSrc = syncSource()
+        if (syncSrc != null) {
+            if (videoFile() != null) item(L.s("🎯  مزامنة تلقائية بالصوت", "🎯  Automatic sync from the sound"), false) { autoSync(syncSrc) }
+            item(L.s("⏱  مزامنة سريعة: أختار الجملة وأضغط لما تنقال", "⏱  Quick sync: pick a line, press when it's spoken"), false) { quickSync(syncSrc) }
+        } else note(L.s("المزامنة التلقائية والسريعة تحتاج ملف ترجمة نصي (محمّل أو بجانب الفيلم).", "Automatic and quick sync need a text subtitle file (downloaded or next to the film)."))
         delayItems("sdelay")
         section(L.s("حجم الترجمة", "Subtitle size"))
         note(L.s("للترجمات النصية المحمّلة. ترجمات DVD الأصلية صور ثابتة الحجم.", "For downloaded text subtitles. Original DVD subtitles are fixed-size pictures."))
@@ -1208,9 +1216,94 @@ class PlayerActivity : Activity() {
 
     private fun loadSubFile(f: java.io.File, announce: Boolean) {
         externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+        subFile = f
         DLog.add("arabic subtitle loaded: ${f.name} ($externalSubs)")
         if (announce) Toast.makeText(this, if (externalSubs) L.s("الترجمة العربية جاهزة ✓", "Arabic subtitles ready ✓") else L.s("تعذّر تشغيل ملف الترجمة", "Couldn't load the subtitle file"), Toast.LENGTH_LONG).show()
         if (panel.visibility == View.VISIBLE) renderPanel(false)
+    }
+
+    private fun videoFile(): java.io.File? = filePath?.let { java.io.File(it) }?.takeIf { it.isFile }
+
+    /** The subtitle file to re-time: the one loaded, else a text file next to the film. */
+    private fun syncSource(): java.io.File? =
+        subFile?.takeIf { it.isFile } ?: videoFile()?.let { SubTranslate.sidecars(it).firstOrNull() }
+
+    /** Loads a re-timed copy and clears the manual delay (the new file already has the right times). */
+    private fun applyRetimed(f: java.io.File, msg: String) {
+        prefs.edit().putLong("sdelay", 0).apply()
+        player.setSpuDelay(0)
+        OnlineSubs.remember(this, title, f)
+        externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+        subFile = f
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        if (panel.visibility == View.VISIBLE) renderPanel(false)
+    }
+
+    /** Listens to the film's sound and lines the subtitles up with the speech (offset and frame-rate drift). */
+    private fun autoSync(src: java.io.File) {
+        val video = videoFile() ?: return
+        val cues = SubSync.read(src)
+        if (cues.size < 10) { Toast.makeText(this, L.s("ملف الترجمة قصير أو غير مقروء", "The subtitle file is too short or unreadable"), Toast.LENGTH_LONG).show(); return }
+        var cancelled = false
+        val dlg = AlertDialog.Builder(this, R.style.DialogTheme)
+            .setTitle(L.s("جاري مزامنة الترجمة مع الصوت…", "Syncing subtitles with the sound…"))
+            .setMessage(L.s("يسمع بداية الفيلم ووسطه ونهايته. ممكن ياخذ دقيقة.", "Listening to the start, middle and end of the film. This can take a minute."))
+            .setNegativeButton(L.s("إلغاء", "Cancel")) { _, _ -> cancelled = true }
+            .setCancelable(false).show()
+        val len = lengthMs()
+        kotlin.concurrent.thread(name = "SubSync") {
+            val fit = runCatching {
+                SubSync.autoAlign(video, cues, len, { p -> runOnUiThread { dlg.setMessage("$p%") } }, { cancelled || isFinishing })
+            }.onFailure { DLog.add("subsync failed: $it") }.getOrNull()
+            runOnUiThread {
+                if (dlg.isShowing) dlg.dismiss()
+                if (cancelled || isFinishing) return@runOnUiThread
+                if (fit == null) {
+                    AlertDialog.Builder(this, R.style.DialogTheme)
+                        .setTitle(L.s("ما قدرت أضبطها تلقائياً", "Couldn't sync automatically"))
+                        .setMessage(L.s("صوت الفيلم ما انقرأ أو الكلام ما كان واضح. جرّب المزامنة السريعة.", "The sound couldn't be read or the speech wasn't clear. Try quick sync."))
+                        .setPositiveButton(L.s("مزامنة سريعة", "Quick sync")) { _, _ -> quickSync(src) }
+                        .setNegativeButton(L.s("إغلاق", "Close"), null).show()
+                    return@runOnUiThread
+                }
+                val f = SubSync.retimed(this, cues, fit.scale, fit.offsetMs, src.name)
+                val drift = if (fit.scale != 1.0) L.s(" + تصحيح سرعة الإطارات", " + frame-rate fix") else ""
+                applyRetimed(f, L.s("تم ضبط التوقيت ✓ (%+.1f ثانية%s)", "Timing fixed ✓ (%+.1f s%s)").f(fit.offsetMs / 1000.0, drift))
+            }
+        }
+    }
+
+    /** Pick a line you are about to hear, then press OK the moment it's spoken: every line moves by the same amount. */
+    private fun quickSync(src: java.io.File) {
+        val cues = SubSync.read(src)
+        if (cues.isEmpty()) { Toast.makeText(this, L.s("ملف الترجمة غير مقروء", "The subtitle file can't be read"), Toast.LENGTH_LONG).show(); return }
+        closePanel()
+        val now = currentMs()
+        val delay = prefs.getLong("sdelay", 0)
+        // Lines around what should be on screen now, from a little before to a minute and a half after.
+        val subNow = now - delay
+        val around = cues.filter { it.start in (subNow - 20_000)..(subNow + 90_000) }.take(12)
+            .ifEmpty { cues.filter { it.start >= subNow }.take(12) }.ifEmpty { cues.takeLast(12) }
+        player.pause()
+        AlertDialog.Builder(this, R.style.DialogTheme)
+            .setTitle(L.s("اختر جملة بتسمعها بعد شوي", "Pick a line you'll hear soon"))
+            .setItems(around.map { it.text.replace('\n', ' ').take(70) }.toTypedArray()) { _, i ->
+                val cue = around[i]
+                player.play()
+                AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle(L.s("اضغط OK أول ما تنقال:", "Press OK the moment you hear:"))
+                    .setMessage("«${cue.text}»\n\n" + L.s("إذا فاتتك، ارجع للوراء وجرّب مرة ثانية.", "If you missed it, rewind and try again."))
+                    .setPositiveButton(L.s("الحين ✓", "Now ✓")) { _, _ ->
+                        // A little for the time it takes to press the button.
+                        val shift = currentMs() - 300 - cue.start
+                        val f = SubSync.retimed(this, cues, 1.0, shift, src.name)
+                        applyRetimed(f, L.s("تم ضبط التوقيت ✓ (%+.1f ثانية)", "Timing fixed ✓ (%+.1f s)").f(shift / 1000.0))
+                    }
+                    .setNegativeButton(L.s("إلغاء", "Cancel"), null)
+                    .show()
+            }
+            .setNegativeButton(L.s("إلغاء", "Cancel")) { _, _ -> player.play() }
+            .show()
     }
 
     /** "Translate to Arabic": English file next to the film, else the downloaded one, else download English first. */
@@ -1222,7 +1315,7 @@ class PlayerActivity : Activity() {
         when {
             src != null -> translateAndLoad(src, quiet = false)
             sources.isNotEmpty() -> loadSubFile(sources.first(), true)
-            else -> OnlineSubs.pick(this, searchName(), "en", title) { f -> translateAndLoad(f, quiet = false) }
+            else -> OnlineSubs.pick(this, searchName(), "en", title, video = videoFile()) { f -> translateAndLoad(f, quiet = false) }
         }
     }
 

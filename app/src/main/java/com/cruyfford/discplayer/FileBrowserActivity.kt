@@ -276,7 +276,9 @@ class FileBrowserActivity : Activity() {
         current?.let { d -> focusMemory[d.absolutePath] = list.findFocus()?.let { v -> list.indexOfChild(v) } ?: 1 }
         startActivity(Intent(this, PlayerActivity::class.java)
             .putExtra(PlayerActivity.EXTRA_PATH, f.absolutePath)
-            .putExtra(PlayerActivity.EXTRA_PLAYLIST, playlist.map { it.absolutePath }.toTypedArray()))
+            .putExtra(PlayerActivity.EXTRA_PLAYLIST, playlist.map { it.absolutePath }.toTypedArray())
+            // Emulator test only: run automatic subtitle sync once playing.
+            .putExtra("autosync", intent.getBooleanExtra("autosync", false)))
     }
 
     // ------------------------------------------------------------------ rows

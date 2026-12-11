@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
  */
 object OnlineSubs {
     class Result(val name: String, val language: String, val downloads: Int, val format: String,
-                 val episode: String = "", val machine: Boolean = false, val fetch: () -> ByteArray?)
+                 val episode: String = "", val machine: Boolean = false, val matched: Boolean = false, val fetch: () -> ByteArray?)
 
     private const val LEGACY_UA = "VLSub 0.10.2"
 
@@ -29,15 +29,68 @@ object OnlineSubs {
         c.getSharedPreferences("artwork", 0).getString("opensubtitles", "")?.takeIf { it.isNotBlank() } ?: BuildConfig.OPENSUBTITLES_KEY
 
     /** lang: "ar" or "en". Both OpenSubtitles services, several pages, duplicates removed. */
-    fun search(c: Context, query: String, lang: String): List<Result> {
+    fun search(c: Context, query: String, lang: String, video: File? = null): List<Result> {
         val key = apiKey(c)
         val out = ArrayList<Result>()
-        if (key.isNotBlank()) runCatching { out += searchCom(query, lang, key) }.onFailure { DLog.add("opensubtitles.com: $it") }
-        runCatching { out += searchLegacy(query, lang) }.onFailure { DLog.add("opensubtitles.org: $it") }
+        // Subtitles made for this exact copy of the film (same file hash) come first: their timing fits.
+        val hash = video?.let { SubSync.movieHash(it) }
+        if (hash != null) {
+            val size = video!!.length()
+            if (key.isNotBlank()) runCatching { out += searchComHash(hash, lang, key) }.onFailure { DLog.add("opensubtitles.com hash: $it") }
+            runCatching { out += searchLegacyHash(hash, size, lang) }.onFailure { DLog.add("opensubtitles.org hash: $it") }
+            DLog.add("subtitles by hash $hash ($lang): ${out.size}")
+        }
+        if (query.isNotBlank()) {
+            if (key.isNotBlank()) runCatching { out += searchCom(query, lang, key) }.onFailure { DLog.add("opensubtitles.com: $it") }
+            runCatching { out += searchLegacy(query, lang) }.onFailure { DLog.add("opensubtitles.org: $it") }
+        }
         DLog.add("subtitles '$query' ($lang): ${out.size} results")
-        return out.distinctBy { it.name.lowercase().replace(Regex("[^a-z0-9\u0600-\u06ff]"), "") + it.episode }
-            .sortedWith(compareBy<Result> { it.episode.ifBlank { "~" } }.thenByDescending { it.downloads })
+        return out.sortedByDescending { it.matched }
+            .distinctBy { it.name.lowercase().replace(Regex("[^a-z0-9\u0600-\u06ff]"), "") + it.episode }
+            .sortedWith(compareByDescending<Result> { it.matched }.thenBy { it.episode.ifBlank { "~" } }.thenByDescending { it.downloads })
             .take(200)
+    }
+
+    private fun searchComHash(hash: String, lang: String, key: String): List<Result> {
+        val h = mapOf("Api-Key" to key, "User-Agent" to "DiscPlayerTV v1.1", "Accept" to "application/json")
+        val js = Net.json("https://api.opensubtitles.com/api/v1/subtitles?languages=$lang&moviehash=$hash&moviehash_match=only", h) ?: return emptyList()
+        val data = js.optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<Result>()
+        for (i in 0 until data.length()) {
+            val a = data.optJSONObject(i)?.optJSONObject("attributes") ?: continue
+            if (!a.optBoolean("moviehash_match", true)) continue
+            val file = a.optJSONArray("files")?.optJSONObject(0) ?: continue
+            val fileId = file.optLong("file_id", 0)
+            if (fileId == 0L) continue
+            val name = a.optString("release").ifBlank { file.optString("file_name") }
+            out += Result(name, a.optString("language", lang), a.optInt("download_count"), "srt", "",
+                a.optBoolean("machine_translated") || a.optBoolean("ai_translated"), true) {
+                val link = Net.post("https://api.opensubtitles.com/api/v1/download", JSONObject().put("file_id", fileId).toString(), h)
+                    ?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)).optString("link") }.getOrNull() }
+                link?.takeIf { it.isNotBlank() }?.let { Net.get(it) }
+            }
+        }
+        return out
+    }
+
+    private fun searchLegacyHash(hash: String, size: Long, lang: String): List<Result> {
+        val code = if (lang == "ar") "ara" else "eng"
+        val h = mapOf("X-User-Agent" to LEGACY_UA, "User-Agent" to LEGACY_UA)
+        val arr = Net.jsonArray("https://rest.opensubtitles.org/search/moviebytesize-$size/moviehash-$hash/sublanguageid-$code", h) ?: return emptyList()
+        val out = ArrayList<Result>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val link = o.optString("SubDownloadLink")
+            if (link.isBlank()) continue
+            val fmt = o.optString("SubFormat", "srt").lowercase()
+            if (fmt !in setOf("srt", "ass", "ssa", "sub", "vtt")) continue
+            val name = o.optString("MovieReleaseName").ifBlank { o.optString("SubFileName") }
+            out += Result(name, o.optString("LanguageName", lang), o.optString("SubDownloadsCnt").toIntOrNull() ?: 0, fmt, "",
+                o.optString("SubAutoTranslation") == "1", o.optString("MatchedBy") == "moviehash") {
+                Net.get(link, h)?.let { gz -> runCatching { GZIPInputStream(gz.inputStream()).use { it.readBytes() } }.getOrDefault(gz) }
+            }
+        }
+        return out
     }
 
     private fun searchCom(query: String, lang: String, key: String): List<Result> {
@@ -130,7 +183,7 @@ object OnlineSubs {
     private fun savedQuery(c: Context, t: DiscTitle) = c.getSharedPreferences("subs", 0).getString("q#" + prefKey(t), null)
 
     /** Lets the viewer change the words searched (exact English name, season, episode…). */
-    private fun editQuery(a: Activity, q: String, lang: String, t: DiscTitle, done: (File) -> Unit) {
+    private fun editQuery(a: Activity, q: String, lang: String, t: DiscTitle, video: File?, done: (File) -> Unit) {
         val input = android.widget.EditText(a).apply { setSingleLine(true); setText(q); setSelection(q.length) }
         AlertDialog.Builder(a, R.style.DialogTheme)
             .setTitle(L.s("كلمات البحث", "Search words"))
@@ -140,20 +193,20 @@ object OnlineSubs {
                 val nq = input.text.toString().trim()
                 if (nq.isNotEmpty()) {
                     a.getSharedPreferences("subs", 0).edit().putString("q#" + prefKey(t), nq).apply()
-                    pick(a, nq, lang, t, true, done)
+                    pick(a, nq, lang, t, true, video, done)
                 }
             }
             .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
     }
 
-    fun pick(a: Activity, query: String, lang: String, t: DiscTitle, fromEdit: Boolean = false, done: (File) -> Unit) {
+    fun pick(a: Activity, query: String, lang: String, t: DiscTitle, fromEdit: Boolean = false, video: File? = null, done: (File) -> Unit) {
         val q = (if (fromEdit) query else savedQuery(a, t) ?: query).trim()
-        if (q.isEmpty()) { Toast.makeText(a, L.s("اكتب اسم الفيلم أولاً من الإعدادات", "Type the movie name in Settings first"), Toast.LENGTH_LONG).show(); return }
+        if (q.isEmpty() && video == null) { Toast.makeText(a, L.s("اكتب اسم الفيلم أولاً من الإعدادات", "Type the movie name in Settings first"), Toast.LENGTH_LONG).show(); return }
         val waiting = AlertDialog.Builder(a, R.style.DialogTheme)
             .setTitle(if (L.en) "Searching for ${if (lang == "ar") "Arabic" else "English"} subtitles…" else "جاري البحث عن ترجمة ${if (lang == "ar") "عربية" else "إنجليزية"}…")
             .setMessage(q).setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
         thread(name = "SubsSearch") {
-            val results = runCatching { search(a, q, lang) }.getOrDefault(emptyList())
+            val results = runCatching { search(a, q, lang, video) }.getOrDefault(emptyList())
             a.runOnUiThread {
                 if (a.isFinishing || !waiting.isShowing) return@runOnUiThread
                 waiting.dismiss()
@@ -161,18 +214,19 @@ object OnlineSubs {
                     AlertDialog.Builder(a, R.style.DialogTheme)
                         .setTitle(L.s("ما لقيت ترجمة لـ «$q»", "No subtitles for “$q”"))
                         .setMessage(L.s("جرّب كلمات ثانية: اسم الفيلم بالإنجليزي بالضبط، أو اسم أقصر.", "Try other words: the exact English name, or a shorter one."))
-                        .setPositiveButton(L.s("✎  تعديل البحث", "✎  Edit search")) { _, _ -> editQuery(a, q, lang, t, done) }
+                        .setPositiveButton(L.s("✎  تعديل البحث", "✎  Edit search")) { _, _ -> editQuery(a, q, lang, t, video, done) }
                         .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
                     return@runOnUiThread
                 }
                 val labels = listOf(L.s("✎  تعديل البحث: «$q»", "✎  Edit search: “$q”")) + results.map { r ->
-                    val tags = listOfNotNull(r.episode.takeIf { it.isNotBlank() }, "⇩ ${r.downloads}", r.format.uppercase(),
+                    val tags = listOfNotNull(if (r.matched) L.s("✓ مطابقة لنسختك", "✓ matches your copy") else null,
+                        r.episode.takeIf { it.isNotBlank() }, "⇩ ${r.downloads}", r.format.uppercase(),
                         if (r.machine) L.s("🤖 ترجمة آلية", "🤖 machine") else null).joinToString("  ·  ")
                     "${r.name}\n$tags"
                 }
                 AlertDialog.Builder(a, R.style.DialogTheme)
                     .setTitle(L.s("اختر الترجمة (${results.size})", "Choose subtitles (${results.size})"))
-                    .setItems(labels.toTypedArray()) { _, i -> if (i == 0) editQuery(a, q, lang, t, done) else download(a, results[i - 1], lang, t, done) }
+                    .setItems(labels.toTypedArray()) { _, i -> if (i == 0) editQuery(a, q, lang, t, video, done) else download(a, results[i - 1], lang, t, done) }
                     .setNegativeButton(L.s("إلغاء", "Cancel"), null).show()
             }
         }
