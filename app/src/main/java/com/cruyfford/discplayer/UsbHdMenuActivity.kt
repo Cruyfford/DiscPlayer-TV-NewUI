@@ -16,7 +16,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
-import android.widget.VideoView
 import org.json.JSONObject
 import java.io.File
 
@@ -38,13 +37,16 @@ class UsbHdMenuActivity : Activity() {
     }
 
     private class Btn(val x: Int, val y: Int, val w: Int, val h: Int, val action: String, val label: String, val radius: Int)
-    private class Page(val image: File?, val buttons: List<Btn>)
+    /** image: the page drawn over the motion background (transparent where the motion shows); still: the whole page as one picture. */
+    private class Page(val image: File?, val still: File?, val buttons: List<Btn>)
 
     private lateinit var dir: File
     private lateinit var stage: FrameLayout
     private lateinit var pageImage: ImageView
     private lateinit var overlay: FrameLayout
-    private var motion: VideoView? = null
+    private var motionVlc: org.videolan.libvlc.LibVLC? = null
+    private var motion: org.videolan.libvlc.MediaPlayer? = null
+    private var motionPlaying = false
     private var music: MediaPlayer? = null
     private var pages: List<Page> = emptyList()
     private var episodes: List<File> = emptyList()
@@ -66,9 +68,10 @@ class UsbHdMenuActivity : Activity() {
             startActivity(Intent(this, FileBrowserActivity::class.java).putExtra("dir", dir.absolutePath))
             finish(); return
         }
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // Button positions are in design pixels from the top-left: keep everything left-to-right even in Arabic.
+        val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         // The menu keeps its 16:9 design on any screen: a centred stage scaled to fit.
-        stage = FrameLayout(this).apply { clipChildren = false }
+        stage = FrameLayout(this).apply { clipChildren = false; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         val dm = resources.displayMetrics
         val scale = minOf(dm.widthPixels / baseW.toFloat(), dm.heightPixels / baseH.toFloat())
         val sw = (baseW * scale).toInt()
@@ -76,19 +79,32 @@ class UsbHdMenuActivity : Activity() {
         root.addView(stage, FrameLayout.LayoutParams(sw, sh, Gravity.CENTER))
 
         val m = JSONObject(File(dir, "menu.json").readText())
+        // Motion background (MP4, MKV, MOV, WebM, GIF…) played silently and looped by VLC, like the films.
         m.optString("motion").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile }?.let { f ->
-            val v = VideoView(this).apply {
-                setVideoURI(Uri.fromFile(f))
-                setOnPreparedListener { mp -> mp.isLooping = true; mp.setVolume(0f, 0f); start() }
-                setOnErrorListener { _, _, _ -> visibility = View.GONE; true }
-            }
-            stage.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
-            motion = v
+            runCatching {
+                val layout = org.videolan.libvlc.util.VLCVideoLayout(this)
+                stage.addView(layout, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
+                val lib = org.videolan.libvlc.LibVLC(this, arrayListOf("--no-audio", "--no-spu", "--no-osd", "--input-repeat=65535"))
+                val mp = org.videolan.libvlc.MediaPlayer(lib)
+                mp.attachViews(layout, null, false, false)
+                mp.videoScale = org.videolan.libvlc.MediaPlayer.ScaleType.SURFACE_FILL
+                val media = org.videolan.libvlc.Media(lib, f.absolutePath)
+                media.addOption(":input-repeat=65535"); media.addOption(":no-audio")
+                mp.media = media
+                media.release()
+                mp.setEventListener { e ->
+                    when (e.type) {
+                        org.videolan.libvlc.MediaPlayer.Event.Playing -> if (!motionPlaying) { motionPlaying = true; showPage(page, false) }
+                        org.videolan.libvlc.MediaPlayer.Event.EncounteredError -> { DLog.add("usbhd: motion background failed"); motionPlaying = false; showPage(page, false) }
+                    }
+                }
+                motionVlc = lib; motion = mp
+            }.onFailure { DLog.add("usbhd: motion background: $it") }
         }
         pageImage = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
-        stage.addView(pageImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        overlay = FrameLayout(this).apply { clipChildren = false }
-        stage.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        stage.addView(pageImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
+        overlay = FrameLayout(this).apply { clipChildren = false; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        stage.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         setContentView(root)
 
         m.optString("music").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile }?.let { f ->
@@ -127,6 +143,7 @@ class UsbHdMenuActivity : Activity() {
             val bs = p.optJSONArray("buttons")
             Page(
                 p.optString("image").takeIf { it.isNotBlank() }?.let { File(dir, it) },
+                p.optString("still").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile },
                 (0 until (bs?.length() ?: 0)).map { j ->
                     val b = bs!!.getJSONObject(j)
                     Btn(b.optInt("x"), b.optInt("y"), b.optInt("w"), b.optInt("h"), b.optString("action"), b.optString("label"), b.optInt("radius", 8))
@@ -144,19 +161,21 @@ class UsbHdMenuActivity : Activity() {
             return
         }
         runCatching { music?.start() }
-        motion?.let { if (!it.isPlaying) it.start() }
+        motion?.let { if (!it.isPlaying) it.play() }
     }
 
     override fun onPause() {
         runCatching { if (music?.isPlaying == true) music?.pause() }
-        motion?.pause()
+        runCatching { motion?.pause() }
         super.onPause()
     }
 
     override fun onDestroy() {
         runCatching { music?.release() }
         music = null
-        motion?.stopPlayback()
+        runCatching { motion?.stop(); motion?.detachViews(); motion?.release() }
+        runCatching { motionVlc?.release() }
+        motion = null
         super.onDestroy()
     }
 
@@ -167,17 +186,21 @@ class UsbHdMenuActivity : Activity() {
 
     private fun showPage(i: Int, remember: Boolean = true) {
         if (i !in pages.indices) return
+        if (stage.width == 0) { stage.post { showPage(i, remember) }; return }
         if (remember && i != page) history += page
         page = i
         val p = pages[i]
-        pageImage.setImageBitmap(p.image?.takeIf { it.isFile }?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() })
+        // Over a playing motion background show the page with see-through areas; otherwise the whole picture.
+        val pic = if (motionPlaying) p.image else p.still ?: p.image
+        pageImage.setImageBitmap(pic?.takeIf { it.isFile }?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() })
+        val hadFocus = overlay.findFocus()?.let { overlay.indexOfChild(it) } ?: -1
         overlay.removeAllViews()
         val sx = stage.width / baseW.toFloat()
         val sy = stage.height / baseH.toFloat()
-        p.buttons.forEach { b -> overlay.addView(buttonView(b, sx), FrameLayout.LayoutParams((b.w * sx).toInt(), (b.h * sy).toInt()).apply {
+        p.buttons.forEach { b -> overlay.addView(buttonView(b, sx), FrameLayout.LayoutParams((b.w * sx).toInt(), (b.h * sy).toInt(), Gravity.TOP or Gravity.LEFT).apply {
             leftMargin = (b.x * sx).toInt(); topMargin = (b.y * sy).toInt()
         }) }
-        overlay.post { overlay.getChildAt(0)?.requestFocus() }
+        overlay.post { overlay.getChildAt(if (hadFocus >= 0) hadFocus else 0)?.requestFocus() }
     }
 
     private fun buttonView(b: Btn, scale: Float) = View(this).apply {
