@@ -453,51 +453,7 @@ class UsbLibraryActivity : Activity() {
                 return b
             }
         }
-        // No MPEG-2 decoder for the system retriever (many TVs and emulators): let VLC draw one frame.
-        for (v in vobs) {
-            val b = runCatching { vlcStill(v) }.getOrNull()
-            if (b != null) {
-                runCatching { cache.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) } }
-                return b
-            }
-        }
         return null
-    }
-
-    /** Plays a few frames with no screen and VLC's scene filter writing them as PNG; returns the first one. */
-    private fun vlcStill(vob: File): Bitmap? {
-        val dir = File(cacheDir, "scene_${System.nanoTime()}").apply { mkdirs() }
-        val lib = org.videolan.libvlc.LibVLC(this, arrayListOf(
-            "--vout=dummy", "--aout=dummy", "--no-audio", "--no-osd", "--no-spu",
-            "--video-filter=scene", "--scene-format=png", "--scene-path=${dir.absolutePath}",
-            "--scene-prefix=still", "--scene-ratio=5", "--scene-replace",
-        ))
-        try {
-            val media = org.videolan.libvlc.Media(lib, vob.absolutePath)
-            media.addOption(":start-time=1.0")
-            media.addOption(":no-audio")
-            val mp = org.videolan.libvlc.MediaPlayer(lib)
-            mp.media = media
-            media.release()
-            mp.play()
-            var found: Bitmap? = null
-            var tries = 0
-            while (found == null && tries < 40 && !destroyed) {
-                Thread.sleep(200)
-                tries++
-                val png = dir.listFiles()?.firstOrNull { it.extension.equals("png", true) && it.length() > 0 }
-                if (png != null) {
-                    Thread.sleep(200)
-                    found = BitmapFactory.decodeFile(png.absolutePath)
-                }
-            }
-            runCatching { mp.stop() }
-            runCatching { mp.release() }
-            return found
-        } finally {
-            runCatching { lib.release() }
-            dir.deleteRecursively()
-        }
     }
 
     private fun loadArt(item: Item, img: ImageView, title: TextView) {
