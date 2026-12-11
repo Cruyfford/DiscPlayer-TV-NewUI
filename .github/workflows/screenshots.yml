@@ -41,6 +41,18 @@ jobs:
             -vf "drawbox=x=120:y=420:w=220:h=60:color=orange:t=fill,drawbox=x=380:y=420:w=220:h=60:color=orange:t=fill" -target pal-dvd testvid/lib/VTS_01_1.VOB
           echo '{"title": "Dragon Ball Super"}' > testvid/lib/menu.json
           echo '{"title": "My DVD Menu"}' > testvid/lib/USBMenuStudio.project.json
+          printf '1\n00:00:01,000 --> 00:00:40,000\nWhere are you going, my friend?\n\n2\n00:00:40,500 --> 00:01:20,000\nI will be back before the sun goes down.\n\n' > testvid/lib/Episode.02.en.srt
+          mkdir -p testvid/hd/menus testvid/hd/media
+          ffmpeg -loglevel error -f lavfi -i color=c=0x3b1d6e:size=960x540 -vf "drawbox=x=72:y=390:w=380:h=66:color=orange:t=fill,drawbox=x=500:y=390:w=380:h=66:color=orange:t=fill,drawbox=x=65:y=40:w=500:h=60:color=white@0.8:t=fill" -frames:v 1 testvid/hd/menus/page0.png
+          ffmpeg -loglevel error -f lavfi -i color=c=0x123b5e:size=960x540 -vf "drawbox=x=40:y=110:w=205:h=130:color=0x88ccff:t=fill,drawbox=x=265:y=110:w=205:h=130:color=0x88ccff:t=fill,drawbox=x=40:y=460:w=220:h=50:color=orange:t=fill" -frames:v 1 testvid/hd/menus/page1.png
+          cp testvid/hd/menus/page0.png testvid/hd/cover.png
+          ffmpeg -loglevel error -f lavfi -i sine=frequency=520:duration=20 testvid/hd/media/music.mp3
+          cat > testvid/hd/menu.json <<'JSON'
+          {"format":"usbhd","version":1,"title":"Dragon Ball Super","width":960,"height":540,"highlight":"#ffd62d","pressed":"#ff641e",
+           "music":"media/music.mp3","episodes":["episodes/01_EP01.mp4","episodes/02_EP02.mp4"],
+           "pages":[{"image":"menus/page0.png","buttons":[{"x":72,"y":390,"w":380,"h":66,"action":"all","radius":10},{"x":500,"y":390,"w":380,"h":66,"action":"menu:2","radius":10}]},
+                    {"image":"menus/page1.png","buttons":[{"x":40,"y":110,"w":205,"h":130,"action":"episode:1"},{"x":265,"y":110,"w":205,"h":130,"action":"episode:2"},{"x":40,"y":460,"w":220,"h":50,"action":"menu:1"}]}]}
+          JSON
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -105,6 +117,7 @@ jobs:
             adb shell mkdir -p /sdcard/Movies/Test
             adb push testvid/test.mp4 /sdcard/Movies/Test/The.Matrix.1999.1080p.BluRay.x264.mp4
             adb push testvid/test.mp4 /sdcard/Movies/Test/Episode.02.mkv
+            adb push testvid/lib/Episode.02.en.srt /sdcard/Movies/Test/Episode.02.en.srt
             adb shell am force-stop com.cruyfford.discplayer.newui
             adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.MainActivity --ez demo true --es label GLADIATOR --es snap s1_hero_focus --el snap_ms 16000
             sleep 13
@@ -140,6 +153,8 @@ jobs:
             adb shell input keyevent KEYCODE_DPAD_CENTER
             sleep 15
             adb exec-out screencap -p > shots/9_file_playing.png
+            sleep 25
+            adb exec-out screencap -p > shots/9b_file_arabic_subs.png
             adb shell am force-stop com.cruyfford.discplayer.newui
             adb shell am force-stop com.cruyfford.discplayer.newui
             adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.SettingsActivity --es snap s9_settings_en --el snap_ms 7000
@@ -169,6 +184,21 @@ jobs:
             adb push testvid/lib/VTS_01_1.VOB /sdcard/Movies/MyMenu/VIDEO_TS/VTS_01_1.VOB
             adb push testvid/lib/USBMenuStudio.project.json /sdcard/Movies/MyMenu/USBMenuStudio.project.json
             adb push testvid/test.mp4 /sdcard/Movies/Gladiator.2000.1080p.mp4
+            adb shell mkdir -p /sdcard/Movies/HD/episodes
+            adb push testvid/hd/menus /sdcard/Movies/HD/
+            adb push testvid/hd/media /sdcard/Movies/HD/
+            adb push testvid/hd/menu.json /sdcard/Movies/HD/menu.json
+            adb push testvid/hd/cover.png /sdcard/Movies/HD/cover.png
+            adb push testvid/test.mp4 /sdcard/Movies/HD/episodes/01_EP01.mp4
+            adb push testvid/test.mp4 /sdcard/Movies/HD/episodes/02_EP02.mp4
+            adb shell am force-stop com.cruyfford.discplayer.newui
+            adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.UsbHdMenuActivity --es dir /sdcard/Movies/HD --es snap s14_usbhd_menu --el snap_ms 6000
+            sleep 8
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 3
+            adb exec-out screencap -p > shots/s15_usbhd_page2.png
             adb shell am force-stop com.cruyfford.discplayer.newui
             adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.UsbLibraryActivity --es snap s13_usb_library --el snap_ms 20000
             sleep 24
