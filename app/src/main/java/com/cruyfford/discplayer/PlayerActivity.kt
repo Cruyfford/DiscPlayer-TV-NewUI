@@ -770,6 +770,13 @@ class PlayerActivity : Activity() {
             }
             item(L.s("⇩  تحميل ترجمة عربية", "⇩  Download Arabic subtitles"), false) { OnlineSubs.pick(this, searchName(), "ar", title, done = apply) }
             item(L.s("⇩  تحميل ترجمة إنجليزية", "⇩  Download English subtitles"), false) { OnlineSubs.pick(this, searchName(), "en", title, done = apply) }
+            section(L.s("ترجمة عربية تلقائية", "Automatic Arabic"))
+            note(L.s("يترجم ملف الترجمة الإنجليزي (بجانب الفيلم أو المحمّل) إلى العربي، ولو ما فيه يحمّل الإنجليزي ويترجمه. ترجمات DVD الأصلية صور فما تنترجم.",
+                "Translates the English subtitle file (next to the film or downloaded) into Arabic; if there is none it downloads English first. Original DVD subtitles are pictures and can't be translated."))
+            item(L.s("✨  ترجم الترجمة إلى العربي الآن", "✨  Translate subtitles to Arabic now"), false) { autoTranslate() }
+            val autoTr = prefs.getBoolean("auto_tr", true)
+            item(L.s("ترجمة تلقائية لما ما يكون فيه عربي: تشغيل", "Translate automatically when there's no Arabic: on"), autoTr) { prefs.edit().putBoolean("auto_tr", true).apply(); renderPanel(false) }
+            item(L.s("ترجمة تلقائية لما ما يكون فيه عربي: إيقاف", "Translate automatically when there's no Arabic: off"), !autoTr) { prefs.edit().putBoolean("auto_tr", false).apply(); renderPanel(false) }
             if (OnlineSubs.saved(this, title) != null) item(L.s("✕  إزالة الترجمة المحمّلة (من المرة القادمة)", "✕  Remove downloaded subtitles (from next time)"), false) {
                 OnlineSubs.forget(this, title); player.setSpuTrack(-1)
             }
@@ -1178,10 +1185,69 @@ class PlayerActivity : Activity() {
         val wanted = intent.getStringExtra("subtitle_language") ?: AppPrefs.defaultSubs(this)
         if (!externalSubs) {
             if (wanted == "إيقاف") player.setSpuTrack(-1)
-            else subChoices().drop(1).firstOrNull { langMatches(it.second, wanted) }?.let { player.setSpuTrack(it.first) }
+            else {
+                val found = subChoices().drop(1).firstOrNull { langMatches(it.second, wanted) }
+                found?.let { player.setSpuTrack(it.first) }
+                // No Arabic in the film: use (or make) an Arabic translation of the English file next to it.
+                if (found == null && wanted == "العربية" && filePath != null) {
+                    val sources = SubTranslate.sidecars(java.io.File(filePath!!))
+                    if (sources.none { SubTranslate.looksArabic(it) }) sources.firstOrNull()?.let { src ->
+                        val done = SubTranslate.cached(this, src)
+                        if (done != null) loadSubFile(done, false)
+                        else if (prefs.getBoolean("auto_tr", true)) translateAndLoad(src, quiet = true)
+                    }
+                }
+            }
         }
         if (AppPrefs.defaultAudio(this) == "العربية")
             audioChoices().firstOrNull { langMatches(it.second, "العربية") }?.let { player.setAudioTrack(it.first) }
+    }
+
+    private fun loadSubFile(f: java.io.File, announce: Boolean) {
+        externalSubs = player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+        DLog.add("arabic subtitle loaded: ${f.name} ($externalSubs)")
+        if (announce) Toast.makeText(this, if (externalSubs) L.s("الترجمة العربية جاهزة ✓", "Arabic subtitles ready ✓") else L.s("تعذّر تشغيل ملف الترجمة", "Couldn't load the subtitle file"), Toast.LENGTH_LONG).show()
+        if (panel.visibility == View.VISIBLE) renderPanel(false)
+    }
+
+    /** "Translate to Arabic": English file next to the film, else the downloaded one, else download English first. */
+    private fun autoTranslate() {
+        val sources = ArrayList<java.io.File>()
+        filePath?.let { sources += SubTranslate.sidecars(java.io.File(it)) }
+        OnlineSubs.saved(this, title)?.let { sources += it }
+        val src = sources.firstOrNull { !SubTranslate.looksArabic(it) }
+        when {
+            src != null -> translateAndLoad(src, quiet = false)
+            sources.isNotEmpty() -> loadSubFile(sources.first(), true)
+            else -> OnlineSubs.pick(this, searchName(), "en", title) { f -> translateAndLoad(f, quiet = false) }
+        }
+    }
+
+    private fun translateAndLoad(src: java.io.File, quiet: Boolean) {
+        var cancelled = false
+        val dlg = if (quiet) null else AlertDialog.Builder(this, R.style.DialogTheme)
+            .setTitle(L.s("جاري الترجمة إلى العربي…", "Translating to Arabic…"))
+            .setMessage("0%")
+            .setNegativeButton(L.s("إلغاء", "Cancel")) { _, _ -> cancelled = true }
+            .setCancelable(false).show()
+        if (quiet) Toast.makeText(this, L.s("ما فيه ترجمة عربية، جاري ترجمة الإنجليزية…", "No Arabic subtitles, translating the English ones…"), Toast.LENGTH_LONG).show()
+        kotlin.concurrent.thread(name = "SubTranslate") {
+            val r = runCatching {
+                SubTranslate.toArabic(this, src, { d, t -> runOnUiThread { dlg?.setMessage("${d * 100 / t.coerceAtLeast(1)}%   ($d / $t)") } }, { cancelled || isFinishing })
+            }
+            runOnUiThread {
+                dlg?.let { if (it.isShowing) it.dismiss() }
+                if (cancelled || isFinishing) return@runOnUiThread
+                val f = r.getOrNull()
+                if (f == null) {
+                    DLog.add("translate failed: ${r.exceptionOrNull()}")
+                    Toast.makeText(this, L.s("تعذّرت الترجمة. تأكد من الإنترنت وجرّب مرة ثانية", "Couldn't translate. Check the internet and try again"), Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                OnlineSubs.remember(this, title, f)
+                loadSubFile(f, true)
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

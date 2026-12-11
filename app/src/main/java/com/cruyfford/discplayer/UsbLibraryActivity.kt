@@ -47,6 +47,8 @@ class UsbLibraryActivity : Activity() {
         val cover: File?,
         val files: List<File>,
         val added: Long,
+        /** A USB HD folder whose menu.json opens as the designed menu. */
+        val menuDir: File? = null,
     )
 
     private lateinit var content: LinearLayout
@@ -215,7 +217,8 @@ class UsbLibraryActivity : Activity() {
             if (episodesDir != null) {
                 val eps = videosIn(episodesDir.listFiles()?.toList() ?: emptyList())
                 if (eps.isNotEmpty()) {
-                    out += Item("series", projectTitle(dir) ?: pretty(dir.name), episodesDir, cover, eps, eps.maxOf { it.lastModified() })
+                    val menu = if (UsbHdMenuActivity.canOpen(dir)) dir else null
+                    out += Item("series", projectTitle(dir) ?: pretty(dir.name), episodesDir, cover, eps, eps.maxOf { it.lastModified() }, menu)
                     return
                 }
             }
@@ -365,7 +368,7 @@ class UsbLibraryActivity : Activity() {
 
     private fun detail(item: Item) = when (item.kind) {
         "dvd" -> if (item.target.isFile) L.s("ملف قرص", "Disc image") else L.s("بالقوائم", "With menus")
-        "series" -> L.s("${item.files.size} حلقة", "${item.files.size} episodes")
+        "series" -> if (item.menuDir != null) L.s("قائمتي · ${item.files.size} حلقة", "My menu · ${item.files.size} episodes") else L.s("${item.files.size} حلقة", "${item.files.size} episodes")
         "audio" -> L.s("${item.files.size} أغنية", "${item.files.size} songs")
         else -> item.target.extension.uppercase()
     }
@@ -500,7 +503,8 @@ class UsbLibraryActivity : Activity() {
             "dvd" -> play(item.target, emptyList())
             "movie" -> play(item.target, emptyList())
             "audio" -> play(item.files.first(), item.files)
-            else -> startActivity(Intent(this, FileBrowserActivity::class.java).putExtra("dir", item.target.absolutePath))
+            else -> if (item.menuDir != null) startActivity(Intent(this, UsbHdMenuActivity::class.java).putExtra(UsbHdMenuActivity.EXTRA_DIR, item.menuDir.absolutePath))
+                else startActivity(Intent(this, FileBrowserActivity::class.java).putExtra("dir", item.target.absolutePath))
         }
     }
 }
