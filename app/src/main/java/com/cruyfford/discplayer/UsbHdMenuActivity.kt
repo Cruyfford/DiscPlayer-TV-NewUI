@@ -249,7 +249,11 @@ class UsbHdMenuActivity : Activity() {
             addUpdateListener { phase = it.animatedValue as Float; invalidate() }
         }
 
-        init { setWillNotDraw(false) }
+        init {
+            setWillNotDraw(false)
+            // Only our own outline: no grey system focus box on Android 8+.
+            if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+        }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
             path.reset()
