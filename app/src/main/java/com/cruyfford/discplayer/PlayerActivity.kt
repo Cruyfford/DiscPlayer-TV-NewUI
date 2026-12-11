@@ -1183,14 +1183,17 @@ class PlayerActivity : Activity() {
     private fun autoSelectArabic() {
         if (isFinishing || menuMode) return
         val wanted = intent.getStringExtra("subtitle_language") ?: AppPrefs.defaultSubs(this)
+        DLog.add("auto subs: externalSubs=$externalSubs tracks=${subChoices().drop(1).map { it.second }}")
         if (!externalSubs) {
             if (wanted == "إيقاف") player.setSpuTrack(-1)
             else {
                 val found = subChoices().drop(1).firstOrNull { langMatches(it.second, wanted) }
                 found?.let { player.setSpuTrack(it.first) }
                 // No Arabic in the film: use (or make) an Arabic translation of the English file next to it.
+                DLog.add("auto subs: wanted=$wanted found=${found?.second} file=${filePath != null}")
                 if (found == null && wanted == "العربية" && filePath != null) {
                     val sources = SubTranslate.sidecars(java.io.File(filePath!!))
+                    DLog.add("auto subs: text files next to the film: ${sources.map { it.name }}")
                     if (sources.none { SubTranslate.looksArabic(it) }) sources.firstOrNull()?.let { src ->
                         val done = SubTranslate.cached(this, src)
                         if (done != null) loadSubFile(done, false)
