@@ -227,7 +227,7 @@ jobs:
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
             adb shell input keyevent KEYCODE_DPAD_CENTER
-            sleep 60
+            sleep 150
             adb exec-out screencap -p > shots/s16_autosync.png
             adb pull /sdcard/Pictures/DiscPlayerSnaps shots/snaps || true
             adb logcat -d -v time > shots/logcat.txt

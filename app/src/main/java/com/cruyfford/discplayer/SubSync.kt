@@ -108,7 +108,9 @@ object SubSync {
         val sounds = ArrayList<Pair<Long, IntArray>>()
         starts.forEachIndexed { k, from ->
             if (cancelled()) return null
+            val t0 = System.currentTimeMillis()
             speech(video, from, WINDOW, cancelled)?.let { sounds += from to it }
+            DLog.add("subsync: read ${WINDOW / 60000} min of sound at ${from / 1000}s in ${System.currentTimeMillis() - t0} ms")
             progress((k + 1) * 90 / starts.size)
         }
         if (sounds.isEmpty()) return null
@@ -157,7 +159,7 @@ object SubSync {
             val deadline = System.currentTimeMillis() + 120_000
             while (!cancelled() && System.currentTimeMillis() < deadline) {
                 if (!inputDone) {
-                    val i = dec.dequeueInputBuffer(5000)
+                    val i = dec.dequeueInputBuffer(0)
                     if (i >= 0) {
                         val buf = dec.getInputBuffer(i)!!
                         val n = ex.readSampleData(buf, 0)
@@ -168,7 +170,7 @@ object SubSync {
                         }
                     }
                 }
-                val o = dec.dequeueOutputBuffer(info, 5000)
+                val o = dec.dequeueOutputBuffer(info, if (inputDone) 10_000 else 1_000)
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val of = dec.outputFormat
                     channels = of.getIntegerOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: channels
