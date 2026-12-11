@@ -351,7 +351,7 @@ class MainActivity : Activity() {
         val sb = Ui.row(c).apply { gravity = Gravity.CENTER }
         sb.clipChildren = false; sb.clipToPadding = false; sb.setPadding(dp(12), dp(10), dp(12), dp(10))
         statusPanel.clipChildren = false; statusPanel.clipToPadding = false
-        sb.addView(pill(L.s("📁  الفلاشة", "📁  USB"), 0) { startActivity(Intent(this, FileBrowserActivity::class.java)) })
+        sb.addView(pill(L.s("📁  مكتبة الفلاشة", "📁  USB library"), 0) { startActivity(Intent(this, UsbLibraryActivity::class.java)) })
         sb.addView(pill(L.s("↻  إعادة الفحص", "↻  Rescan"), 1) { rescan() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         sb.addView(pill(L.s("⚙  الإعدادات", "⚙  Settings"), 1) { startActivity(Intent(this, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         statusEject = pill(L.s("⏏  إخراج القرص", "⏏  Eject disc"), 1) { eject() }
@@ -479,7 +479,7 @@ class MainActivity : Activity() {
         items += L.s("⏏  إخراج القرص", "⏏  Eject disc") to { eject() }
         items += L.s("↻  إعادة الفحص", "↻  Rescan") to { rescan() }
         items += L.s("🩺  تشخيص القارئ", "🩺  Drive diagnostics") to { startActivity(Intent(this, DiagActivity::class.java)) }
-        items += L.s("📁  تشغيل من الفلاشة", "📁  Play from USB") to { startActivity(Intent(this, FileBrowserActivity::class.java)) }
+        items += L.s("📁  تشغيل من الفلاشة", "📁  Play from USB") to { startActivity(Intent(this, UsbLibraryActivity::class.java)) }
         items += L.s("⚙  إعدادات البرنامج", "⚙  App settings") to { startActivity(Intent(this, SettingsActivity::class.java)) }
         AlertDialog.Builder(this, R.style.DialogTheme).setTitle(L.s("القرص والإعدادات", "Disc & settings"))
             .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
