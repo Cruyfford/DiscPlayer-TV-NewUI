@@ -32,11 +32,13 @@ class UsbHdMenuActivity : Activity() {
         /** True if [dir] holds a menu.json this screen can show. */
         fun canOpen(dir: File): Boolean = runCatching {
             val m = JSONObject(File(dir, "menu.json").readText())
-            (m.optJSONArray("pages")?.length() ?: 0) > 0 && (m.optJSONArray("episodes")?.length() ?: 0) > 0
+            (m.optJSONArray("pages")?.length() ?: 0) > 0 && (m.optJSONArray("episodes")?.length() ?: 0) > 0 &&
+                m.optString("format", "usbhd").lowercase() in setOf("usbhd", "usb_menu_hd")
         }.getOrDefault(false)
     }
 
-    private class Btn(val x: Int, val y: Int, val w: Int, val h: Int, val action: String, val label: String, val radius: Int)
+    /** outline: the button's exact shape (design pixels, from USB Menu Studio v4), or null for a rounded box. */
+    private class Btn(val x: Int, val y: Int, val w: Int, val h: Int, val action: String, val label: String, val radius: Int, val outline: List<Pair<Float, Float>>?)
     /** image: the page drawn over the motion background (transparent where the motion shows); still: the whole page as one picture. */
     private class Page(val image: File?, val still: File?, val buttons: List<Btn>)
 
@@ -58,6 +60,14 @@ class UsbHdMenuActivity : Activity() {
     private val history = ArrayList<Int>()
     private var introDone = false
     private var intro: File? = null
+    private var effect = "none"
+    private var buttonSound = false
+    private val tones by lazy { runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 35) }.getOrNull() }
+
+    /** USB Menu Studio writes media as top-level keys (v1) or inside "media" (v4 USB_MENU_HD). */
+    private fun mediaFile(m: JSONObject, key: String): File? =
+        (m.optJSONObject("media")?.optString(key)?.takeIf { it.isNotBlank() } ?: m.optString(key).takeIf { it.isNotBlank() })
+            ?.let { File(dir, it) }?.takeIf { it.isFile }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,7 +90,7 @@ class UsbHdMenuActivity : Activity() {
 
         val m = JSONObject(File(dir, "menu.json").readText())
         // Motion background (MP4, MKV, MOV, WebM, GIF…) played silently and looped by VLC, like the films.
-        m.optString("motion").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile }?.let { f ->
+        mediaFile(m, "motion")?.let { f ->
             runCatching {
                 val layout = org.videolan.libvlc.util.VLCVideoLayout(this)
                 stage.addView(layout, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
@@ -107,7 +117,7 @@ class UsbHdMenuActivity : Activity() {
         stage.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.TOP or Gravity.LEFT))
         setContentView(root)
 
-        m.optString("music").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile }?.let { f ->
+        mediaFile(m, "music")?.let { f ->
             music = runCatching {
                 MediaPlayer().apply {
                     setDataSource(f.absolutePath)
@@ -116,7 +126,7 @@ class UsbHdMenuActivity : Activity() {
                 }
             }.getOrNull()
         }
-        intro = m.optString("intro").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile }
+        intro = mediaFile(m, "intro")
         introDone = savedInstanceState?.getBoolean("intro_done") ?: false
         page = savedInstanceState?.getInt("page") ?: 0
         stage.post { showPage(page.coerceIn(0, pages.size - 1), false) }
@@ -135,8 +145,14 @@ class UsbHdMenuActivity : Activity() {
         baseH = m.optInt("height", 540).coerceAtLeast(9)
         runCatching { highlight = Color.parseColor(m.optString("highlight", "#FFD62D")) }
         runCatching { pressed = Color.parseColor(m.optString("pressed", "#FF641E")) }
+        effect = m.optString("effect", "none")
+        buttonSound = m.optBoolean("button_sound", false)
+        // Episodes: "episodes/01.mkv" strings (v1) or {"file": "episodes/001.mkv", "name": …} objects (v4).
         val eps = m.getJSONArray("episodes")
-        episodes = (0 until eps.length()).map { File(dir, eps.getString(it)) }
+        episodes = (0 until eps.length()).map { i ->
+            val o = eps.optJSONObject(i)
+            File(dir, o?.optString("file") ?: eps.getString(i))
+        }
         val ps = m.getJSONArray("pages")
         pages = (0 until ps.length()).map { i ->
             val p = ps.getJSONObject(i)
@@ -146,7 +162,10 @@ class UsbHdMenuActivity : Activity() {
                 p.optString("still").takeIf { it.isNotBlank() }?.let { File(dir, it) }?.takeIf { it.isFile },
                 (0 until (bs?.length() ?: 0)).map { j ->
                     val b = bs!!.getJSONObject(j)
-                    Btn(b.optInt("x"), b.optInt("y"), b.optInt("w"), b.optInt("h"), b.optString("action"), b.optString("label"), b.optInt("radius", 8))
+                    val ol = b.optJSONArray("outline")?.let { a ->
+                        (0 until a.length()).mapNotNull { k -> a.optJSONArray(k)?.let { pt -> pt.optDouble(0).toFloat() to pt.optDouble(1).toFloat() } }
+                    }?.takeIf { it.size >= 3 }
+                    Btn(b.optInt("x"), b.optInt("y"), b.optInt("w"), b.optInt("h"), b.optString("action"), b.optString("label"), b.optInt("radius", 8), ol)
                 },
             )
         }
@@ -197,30 +216,109 @@ class UsbHdMenuActivity : Activity() {
         overlay.removeAllViews()
         val sx = stage.width / baseW.toFloat()
         val sy = stage.height / baseH.toFloat()
-        p.buttons.forEach { b -> overlay.addView(buttonView(b, sx), FrameLayout.LayoutParams((b.w * sx).toInt(), (b.h * sy).toInt(), Gravity.TOP or Gravity.LEFT).apply {
-            leftMargin = (b.x * sx).toInt(); topMargin = (b.y * sy).toInt()
+        // Each button view is a little larger than the button so the glow has room around it.
+        val pad = (12 * sx).toInt()
+        p.buttons.forEach { b -> overlay.addView(buttonView(b, sx), FrameLayout.LayoutParams((b.w * sx).toInt() + 2 * pad, (b.h * sy).toInt() + 2 * pad, Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = (b.x * sx).toInt() - pad; topMargin = (b.y * sy).toInt() - pad
         }) }
         overlay.post { overlay.getChildAt(if (hadFocus >= 0) hadFocus else 0)?.requestFocus() }
     }
 
-    private fun buttonView(b: Btn, scale: Float) = View(this).apply {
-        val r = (b.radius * scale).coerceAtLeast(4f)
-        val stroke = (4 * scale).toInt().coerceAtLeast(3)
-        fun ring(color: Int) = GradientDrawable().apply {
-            setColor(Color.argb(56, Color.red(color), Color.green(color), Color.blue(color)))
-            cornerRadius = r
-            setStroke(stroke, color)
-        }
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), ring(pressed))
-            addState(intArrayOf(android.R.attr.state_focused), ring(highlight))
-            addState(intArrayOf(), GradientDrawable().apply { setColor(Color.TRANSPARENT) })
-        }
+    private fun buttonView(b: Btn, scale: Float): View = FocusButton(b, scale).apply {
         contentDescription = b.label
         isFocusable = true
         isClickable = true
-        setOnFocusChangeListener { v, has -> v.animate().scaleX(if (has) 1.04f else 1f).scaleY(if (has) 1.04f else 1f).setDuration(120).start() }
-        setOnClickListener { act(b.action) }
+        setOnFocusChangeListener { _, has -> if (has && buttonSound) tones?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 40) }
+        setOnClickListener {
+            if (buttonSound) tones?.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 80)
+            act(b.action)
+        }
+    }
+
+    /**
+     * Draws the focus the way USB Menu Studio previews it: the button's own outline (or a rounded box) in the highlight
+     * colour, with the chosen effect (glow, pulse, fire, ice, zoom, lightning, scan).
+     */
+    private inner class FocusButton(val b: Btn, val scale: Float) : View(this@UsbHdMenuActivity) {
+        private val pad = 12 * scale
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeJoin = android.graphics.Paint.Join.ROUND }
+        private val path = android.graphics.Path()
+        private var phase = 0f
+        private val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1400; repeatCount = android.animation.ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+        }
+
+        init { setWillNotDraw(false) }
+
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+            path.reset()
+            val ol = b.outline
+            if (ol != null) {
+                ol.forEachIndexed { i, (x, y) ->
+                    val px = (x - b.x) * scale + pad
+                    val py = (y - b.y) * scale + pad
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+            } else {
+                val r = (b.radius * scale).coerceAtLeast(4f)
+                path.addRoundRect(pad, pad, w - pad, h - pad, r, r, android.graphics.Path.Direction.CW)
+            }
+        }
+
+        override fun onFocusChanged(gain: Boolean, direction: Int, prev: android.graphics.Rect?) {
+            super.onFocusChanged(gain, direction, prev)
+            if (gain && effect != "none") anim.start() else anim.cancel()
+            if (effect == "zoom" || effect == "none") animate().scaleX(if (gain) 1.04f else 1f).scaleY(if (gain) 1.04f else 1f).setDuration(120).start()
+            invalidate()
+        }
+
+        override fun setPressed(p: Boolean) { super.setPressed(p); invalidate() }
+
+        override fun onDraw(c: android.graphics.Canvas) {
+            if (!isFocused && !isPressed) return
+            val base = if (isPressed) pressed else highlight
+            val pulse = ((1 + kotlin.math.sin(phase * 2 * Math.PI)) / 2).toFloat()
+            fun stroke(color: Int, alpha: Int, width: Float) {
+                paint.color = color; paint.alpha = alpha.coerceIn(0, 255); paint.strokeWidth = width * scale; c.drawPath(path, paint)
+            }
+            when (effect) {
+                "glow", "pulse", "fire", "ice" -> {
+                    val col = when (effect) { "fire" -> Color.parseColor("#FF641E"); "ice" -> Color.parseColor("#65DBFF"); else -> base }
+                    for (w in listOf(16f, 10f, 5f)) stroke(col, ((30 + 60 * pulse) * 5 / w).toInt(), w)
+                    stroke(col, (110 + 145 * pulse).toInt(), 2 + 4 * pulse)
+                    if (effect == "fire") {
+                        paint.color = Color.parseColor("#FFB347"); paint.alpha = (60 + 130 * pulse).toInt(); paint.strokeWidth = 2 * scale
+                        val left = pad; val bottom = height - pad; val bw = width - 2 * pad
+                        for (k in 0 until 12) {
+                            val x = left + bw * (k + .5f) / 12
+                            val y = bottom - ((phase * 12 * 30 + k * 17) % 36) * scale
+                            c.drawLine(x, y, x + 3 * scale, y - 8 * scale, paint)
+                        }
+                    }
+                }
+                "lightning" -> {
+                    stroke(base, 255, 4f)
+                    paint.color = Color.parseColor("#BDEAFF"); paint.alpha = 255; paint.strokeWidth = 3 * scale
+                    val bw = width - 2 * pad
+                    var px = pad; var py = pad
+                    for (k in 1..10) {
+                        val x = pad + bw * k / 10; val y = pad + 5 * scale * kotlin.math.sin(k * 5 + phase * 12 * 20).toFloat()
+                        c.drawLine(px, py, x, y, paint); px = x; py = y
+                    }
+                }
+                "scan" -> {
+                    stroke(base, 255, 4f)
+                    c.save(); c.clipPath(path)
+                    paint.color = base; paint.alpha = 200; paint.strokeWidth = 5 * scale
+                    val x = pad + (width - 2 * pad) * phase
+                    c.drawLine(x, 0f, x, height.toFloat(), paint)
+                    c.restore()
+                }
+                else -> stroke(base, 255, 4f)
+            }
+        }
     }
 
     private fun act(action: String) {
