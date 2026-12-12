@@ -52,19 +52,24 @@ class UploadActivity : Activity(), UploadServer.Listener {
             left.addView(Ui.text(c, L.s("التلفزيون مو متصل بشبكة. وصّله بالواي فاي أو الكابل وافتح هذي الشاشة مرة ثانية.",
                 "The TV isn't on a network. Connect Wi-Fi or Ethernet and open this screen again."), 20f, Ui.ACCENT, true))
         } else {
-            left.addView(Ui.text(c, L.s("١. افتح في متصفح الكمبيوتر:", "1. Open in the computer's browser:"), 17f, Ui.TEXT_SOFT, true))
-            left.addView(Ui.text(c, url, 34f, Ui.ACCENT, true).apply { textDirection = View.TEXT_DIRECTION_LTR; setPadding(0, dp(4), 0, dp(18)) })
-            left.addView(Ui.text(c, L.s("٢. اكتب الرمز:", "2. Enter the code:"), 17f, Ui.TEXT_SOFT, true))
-            left.addView(Ui.text(c, code, 44f, Ui.TEXT, true).apply {
+            left.addView(Ui.text(c, L.s("1. افتح في متصفح الكمبيوتر:", "1. Open in the computer's browser:"), 17f, Ui.TEXT_SOFT, true))
+            left.addView(Ui.text(c, url, 32f, Ui.ACCENT, true).apply { textDirection = View.TEXT_DIRECTION_LTR; setPadding(0, dp(4), 0, dp(16)) })
+            left.addView(Ui.text(c, L.s("2. اكتب الرمز:", "2. Enter the code:"), 17f, Ui.TEXT_SOFT, true))
+            // Code and QR side by side so everything fits on the TV screen.
+            val codeRow = Ui.row(c).apply { setPadding(0, dp(6), 0, dp(16)) }
+            codeRow.addView(Ui.text(c, code, 44f, Ui.TEXT, true).apply {
                 letterSpacing = 0.3f; textDirection = View.TEXT_DIRECTION_LTR
                 setPadding(dp(20), dp(6), dp(20), dp(6)); background = Ui.rounded(c, Ui.CARD, 14)
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6); bottomMargin = dp(18) })
-            left.addView(Ui.text(c, L.s("٣. اختر الفلاشة والمجلد، واسحب الملفات.", "3. Pick the USB stick and folder, then drop the files."), 17f, Ui.TEXT_SOFT, true))
+            })
             qr(url)?.let { bmp ->
-                left.addView(ImageView(c).apply { setImageBitmap(bmp); background = Ui.rounded(c, Color.WHITE, 14); setPadding(dp(10), dp(10), dp(10), dp(10)) },
-                    LinearLayout.LayoutParams(dp(170), dp(170)).apply { topMargin = dp(20) })
-                left.addView(Ui.text(c, L.s("أو صوّر الرمز من الجوال", "or scan with your phone"), 14f, Ui.SUB).apply { setPadding(0, dp(6), 0, 0) })
+                val qrBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+                qrBox.addView(ImageView(c).apply { setImageBitmap(bmp); background = Ui.rounded(c, Color.WHITE, 12); setPadding(dp(8), dp(8), dp(8), dp(8)) },
+                    LinearLayout.LayoutParams(dp(130), dp(130)))
+                qrBox.addView(Ui.text(c, L.s("أو صوّره من الجوال", "or scan with a phone"), 13f, Ui.SUB).apply { setPadding(0, dp(4), 0, 0) })
+                codeRow.addView(qrBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(28) })
             }
+            left.addView(codeRow)
+            left.addView(Ui.text(c, L.s("3. اختر الفلاشة والمجلد، واسحب الملفات.", "3. Pick the USB stick and folder, then drop the files."), 17f, Ui.TEXT_SOFT, true))
         }
         if (!FileBrowserActivity.hasAllFiles()) {
             left.addView(Ui.button(c, L.s("السماح بالكتابة على الفلاشة", "Allow writing to the USB stick"), true) { FileBrowserActivity.askAllFiles(this) },
