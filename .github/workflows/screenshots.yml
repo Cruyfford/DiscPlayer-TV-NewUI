@@ -57,6 +57,24 @@ jobs:
           open('testvid/lib/Sync.Test.en.srt','w').write(''.join('%d\n%s --> %s\nLine number %d is spoken now.\n\n'%(i+1,ts(a),ts(b),i+1) for i,(a,b) in enumerate(cues)))
           PY
           ffmpeg -loglevel error -f lavfi -i color=c=0x203040:size=640x360:rate=25 -i testvid/lib/speech.wav -t 960 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest testvid/lib/Sync.Test.mp4
+          # Intro test: two 5-minute episodes sharing the same 80 s "song" at different times.
+          python3 - <<'PY'
+          import math, random, struct, wave
+          rate=8000; rnd=random.Random(9)
+          notes=[rnd.uniform(150,1500) for _ in range(80*4)]
+          def song(i):
+              k=i*4//rate; t=i/rate; f=notes[k]
+              return 0.5*math.sin(2*math.pi*f*t)+0.2*math.sin(2*math.pi*f*2.01*t)
+          def ep(path, at, seed):
+              r=random.Random(seed); n=300*rate; a=at*rate; out=bytearray()
+              env=[(r.random()>0.4)*r.uniform(0.1,0.6) for _ in range(300*3+1)]
+              for i in range(n):
+                  v=song(i-a)*0.9 if a<=i<a+80*rate else r.gauss(0,1)*env[i*3//rate]
+                  out+=struct.pack('<h',max(-32767,min(32767,int(v*12000))))
+              w=wave.open(path,'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(bytes(out))
+          ep('testvid/lib/ep1.wav',20,1); ep('testvid/lib/ep2.wav',65,2)
+          PY
+          for e in 1 2; do ffmpeg -loglevel error -f lavfi -i color=c=0x302040:size=320x180:rate=10 -i testvid/lib/ep$e.wav -t 300 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest testvid/lib/Show.E0$e.mp4; done
           mkdir -p testvid/hd/menus testvid/hd/media
           ffmpeg -loglevel error -f lavfi -i color=c=0x3b1d6e:size=960x540 -vf "drawbox=x=72:y=390:w=380:h=66:color=orange:t=fill,drawbox=x=500:y=390:w=380:h=66:color=orange:t=fill,drawbox=x=65:y=40:w=500:h=60:color=white@0.8:t=fill" -frames:v 1 testvid/hd/menus/page0-full.png
           ffmpeg -loglevel error -f lavfi -i color=c=black@0.0:size=960x540,format=rgba -f lavfi -i color=c=orange:size=380x66,format=rgba -filter_complex "[0][1]overlay=72:390[a];[a][1]overlay=500:390" -frames:v 1 testvid/hd/menus/page0.png
@@ -236,6 +254,13 @@ jobs:
             adb shell input keyevent KEYCODE_DPAD_CENTER
             sleep 150
             adb exec-out screencap -p > shots/s16_autosync.png
+            adb shell mkdir -p /sdcard/Movies/Show
+            adb push testvid/lib/Show.E01.mp4 /sdcard/Movies/Show/Show.E01.mp4
+            adb push testvid/lib/Show.E02.mp4 /sdcard/Movies/Show/Show.E02.mp4
+            adb shell am force-stop com.cruyfford.discplayer.newui
+            adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.UsbLibraryActivity --es test_intros /sdcard/Movies/Show
+            sleep 90
+            adb exec-out screencap -p > shots/s17_intro_found.png
             adb pull /sdcard/Pictures/DiscPlayerSnaps shots/snaps || true
             adb logcat -d -v time > shots/logcat.txt
       - uses: actions/upload-artifact@v4

@@ -120,6 +120,10 @@ class UsbLibraryActivity : Activity() {
         renderChips()
         scan()
         Snap.schedule(this)
+        // Emulator tests only: run the whole-series tools on a folder.
+        fun folderVideos(p: String?) = p?.let { File(it).listFiles()?.filter { f -> f.isFile && f.extension.lowercase() in FileBrowserActivity.VIDEO }?.sortedBy { f -> f.name } }
+        folderVideos(intent.getStringExtra("test_intros"))?.let { v -> content.postDelayed({ SeriesActions.intros(this, v) }, 3000) }
+        folderVideos(intent.getStringExtra("test_subs"))?.let { v -> content.postDelayed({ SeriesActions.subtitles(this, v) }, 3000) }
     }
 
     override fun onResume() {
@@ -368,7 +372,8 @@ class UsbLibraryActivity : Activity() {
 
     private fun detail(item: Item) = when (item.kind) {
         "dvd" -> if (item.target.isFile) L.s("ملف قرص", "Disc image") else L.s("بالقوائم", "With menus")
-        "series" -> if (item.menuDir != null) L.s("قائمتي · ${item.files.size} حلقة", "My menu · ${item.files.size} episodes") else L.s("${item.files.size} حلقة", "${item.files.size} episodes")
+        "series" -> (if (item.menuDir != null) L.s("قائمتي · ${item.files.size} حلقة", "My menu · ${item.files.size} episodes") else L.s("${item.files.size} حلقة", "${item.files.size} episodes")) +
+            L.s(" · اضغط مطولاً للخيارات", " · hold OK for options")
         "audio" -> L.s("${item.files.size} أغنية", "${item.files.size} songs")
         else -> item.target.extension.uppercase()
     }
@@ -401,6 +406,10 @@ class UsbLibraryActivity : Activity() {
         val h = dp(if (wide) 141 else 198)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         val (frame, img) = makeFrame(w, h, item) { open(item) }
+        // Long-press OK on a series: subtitles for all episodes, find the intro.
+        if (item.kind == "series") frame.setOnLongClickListener {
+            SeriesActions.menu(this, item.title, item.files) { open(item) }; true
+        }
         box.addView(frame)
         val title = Ui.text(this, item.title, 15f, Ui.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         box.addView(title, LinearLayout.LayoutParams(w, WRAP_CONTENT).apply { topMargin = dp(8) })

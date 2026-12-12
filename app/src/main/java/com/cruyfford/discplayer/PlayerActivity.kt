@@ -943,7 +943,11 @@ class PlayerActivity : Activity() {
 
     // ------------------------------------------------- intro / next episode
 
+    /** Intro found by comparing the episodes' sound (files only): start and end. */
+    private fun detectedIntro(): Pair<Long, Long>? = filePath?.let { SeriesTools.introFor(this, java.io.File(it)) }
+
     private fun introTarget(): Pair<Long, Chapter?>? {
+        detectedIntro()?.let { return it.second to null }
         val saved = prefs.getLong("intro_" + DiscSession.label, 0)
         if (saved > 0) return saved to null
         title.chapters.firstOrNull { it.number >= 2 && it.timeMs in 20_000L..300_000L }?.let { return it.timeMs to it }
@@ -953,8 +957,11 @@ class PlayerActivity : Activity() {
     private fun updateSkipIntro() {
         if (!::player.isInitialized) return
         val now = currentMs()
-        val target = if (menuMode || title.episode <= 0 || introSkipped || !AppPrefs.skipIntro(this)) null else introTarget()
-        val show = target != null && player.isPlaying && now in 4_000L..minOf(240_000L, target.first - 3_000) &&
+        val detected = detectedIntro()
+        val target = if (menuMode || (title.episode <= 0 && detected == null) || introSkipped || !AppPrefs.skipIntro(this)) null else introTarget()
+        val from = detected?.let { (it.first - 2_000).coerceAtLeast(2_000) } ?: 4_000L
+        val until = detected?.let { it.second - 3_000 } ?: target?.let { minOf(240_000L, it.first - 3_000) } ?: 0L
+        val show = target != null && player.isPlaying && now in from..until &&
             nextCard.visibility != View.VISIBLE && panel.visibility != View.VISIBLE
         if (show && skipBtn.visibility != View.VISIBLE) {
             skipBtn.visibility = View.VISIBLE
@@ -969,7 +976,7 @@ class PlayerActivity : Activity() {
         if (chapter != null && title.sizeBytes > 0) player.position = (chapter.byteOffset.toFloat() / title.sizeBytes).coerceIn(0f, 0.999f)
         else seekTo(ms)
         // Guessed position: if the viewer corrects it right away, remember where the intro really ends.
-        if (chapter == null && prefs.getLong("intro_" + DiscSession.label, 0) <= 0) learnIntroUntil = System.currentTimeMillis() + 20_000
+        if (chapter == null && detectedIntro() == null && prefs.getLong("intro_" + DiscSession.label, 0) <= 0) learnIntroUntil = System.currentTimeMillis() + 20_000
         playBtn.requestFocus()
     }
 
