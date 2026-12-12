@@ -89,7 +89,7 @@ object SeriesTools {
                 if (good) {
                     if (run == 0) runStart = k - win + 1
                     run = k - runStart + 1
-                    if (run > bestLen && run <= MAX_RUN) { bestLen = run; best = Triple(i0 + runStart, i0 + k, d) }
+                    if (run > bestLen && run <= MAX_RUN) { bestLen = run; best = Triple(i0 + runStart + win / 2, i0 + k - 10, d) } // trim the averaging edges
                 } else run = 0
             }
         }
