@@ -480,6 +480,7 @@ class MainActivity : Activity() {
         items += L.s("↻  إعادة الفحص", "↻  Rescan") to { rescan() }
         items += L.s("🩺  تشخيص القارئ", "🩺  Drive diagnostics") to { startActivity(Intent(this, DiagActivity::class.java)) }
         items += L.s("📁  تشغيل من الفلاشة", "📁  Play from USB") to { startActivity(Intent(this, UsbLibraryActivity::class.java)) }
+        items += L.s("📤  إرسال من الكمبيوتر للفلاشة", "📤  Send from computer to USB") to { startActivity(Intent(this, UploadActivity::class.java)) }
         items += L.s("⚙  إعدادات البرنامج", "⚙  App settings") to { startActivity(Intent(this, SettingsActivity::class.java)) }
         AlertDialog.Builder(this, R.style.DialogTheme).setTitle(L.s("القرص والإعدادات", "Disc & settings"))
             .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()

@@ -69,6 +69,11 @@
             android:theme="@style/PlayerTheme"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation" />
         <activity
+            android:name=".UploadActivity"
+            android:exported="true"
+            android:theme="@style/PlayerTheme"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation" />
+        <activity
             android:name=".RipActivity"
             android:exported="false"
             android:theme="@style/PlayerTheme"

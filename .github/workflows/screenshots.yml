@@ -261,6 +261,20 @@ jobs:
             adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.UsbLibraryActivity --es test_intros /sdcard/Movies/Show
             sleep 90
             adb exec-out screencap -p > shots/s17_intro_found.png
+            adb shell am force-stop com.cruyfford.discplayer.newui
+            adb shell am start -n com.cruyfford.discplayer.newui/com.cruyfford.discplayer.UploadActivity --es test_code 4821 --es snap s18_upload --el snap_ms 4000
+            sleep 6
+            adb forward tcp:18090 tcp:8090
+            curl -s -o shots/upload_page.html -w 'page %{http_code}\n' http://127.0.0.1:18090/
+            curl -s -w ' code-check %{http_code}\n' http://127.0.0.1:18090/api/dirs
+            curl -s -H 'X-Code: 4821' -w ' roots %{http_code}\n' 'http://127.0.0.1:18090/api/dirs?path='
+            curl -s -H 'X-Code: 4821' -X POST -w ' mkdir %{http_code}\n' 'http://127.0.0.1:18090/api/mkdir?path=/storage/emulated/0/Movies&name=FromPC'
+            curl -s -H 'X-Code: 4821' -T testvid/lib/Sync.Test.mp4 -w ' upload %{http_code} %{speed_upload}B/s\n' 'http://127.0.0.1:18090/api/upload?path=/storage/emulated/0/Movies/FromPC&name=Sent%20Film.mp4'
+            curl -s -H 'X-Code: 4821' -T testvid/lib/Sync.Test.mp4 -w ' escape %{http_code}\n' 'http://127.0.0.1:18090/api/upload?path=/data/local/tmp&name=x.mp4'
+            ls -l testvid/lib/Sync.Test.mp4
+            adb shell ls -l /sdcard/Movies/FromPC/
+            sleep 2
+            adb exec-out screencap -p > shots/s19_upload_done.png
             adb pull /sdcard/Pictures/DiscPlayerSnaps shots/snaps || true
             adb logcat -d -v time > shots/logcat.txt
       - uses: actions/upload-artifact@v4

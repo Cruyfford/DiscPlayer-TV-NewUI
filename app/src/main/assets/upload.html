@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiscPlayer · إرسال إلى الفلاشة</title>
+<style>
+  :root { --bg:#0B0D12; --card:#151922; --card2:#1D2230; --line:rgba(255,255,255,.12); --text:#F4F5F7; --sub:#A3A9B8; --accent:#F5B83D; --on:#1A1300; --ok:#6FE0A4; --bad:#FF7A7A; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom: 22px; }
+  .logo { width:40px; height:40px; border-radius:50%; background:var(--accent); display:grid; place-items:center; flex:none; }
+  h1 { margin:0; font-size:24px; } .sub { color:var(--sub); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; margin-bottom:16px; }
+  button, .btn { font: inherit; font-weight:600; border:0; border-radius:12px; padding:10px 18px; cursor:pointer; background:rgba(255,255,255,.1); color:var(--text); }
+  button.primary { background:var(--accent); color:var(--on); }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  input[type=text], input[type=password] { font: inherit; background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:12px 14px; width:100%; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .crumbs { display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:14px; color:var(--sub); margin-bottom:12px; }
+  .crumbs a { color:var(--accent); cursor:pointer; text-decoration:none; }
+  .roots, .dirs { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap:10px; }
+  .tile { background:var(--card2); border:1px solid var(--line); border-radius:14px; padding:14px; cursor:pointer; text-align:start; color:var(--text); font:inherit; }
+  .tile:hover { border-color: var(--accent); }
+  .tile b { display:block; font-size:16px; margin-bottom:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tile span { color:var(--sub); font-size:13px; }
+  .bar { height:6px; border-radius:3px; background:rgba(255,255,255,.12); overflow:hidden; margin-top:8px; }
+  .bar > i { display:block; height:100%; background:var(--accent); width:0; }
+  .drop { border:2px dashed rgba(245,184,61,.55); border-radius:18px; padding:34px 18px; text-align:center; color:var(--sub); transition: background .15s; }
+  .drop.over { background: rgba(245,184,61,.08); color: var(--text); }
+  .drop b { color: var(--text); font-size: 18px; display:block; margin-bottom:6px; }
+  .q { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
+  .item { background:var(--card2); border-radius:12px; padding:12px 14px; }
+  .item .top { display:flex; justify-content:space-between; gap:10px; font-size:14px; }
+  .item .name { direction:ltr; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--sub); }
+  .files { margin-top:12px; font-size:13px; color:var(--sub); direction:ltr; text-align:right; max-height:180px; overflow:auto; }
+  #login { max-width: 420px; margin: 60px auto; text-align:center; }
+  #login input { text-align:center; font-size:28px; letter-spacing:8px; margin: 14px 0; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1A1300" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="2.5"></circle></svg></div>
+    <div><h1>إرسال إلى الفلاشة</h1><div class="sub" id="device">DiscPlayer-TV</div></div>
+  </header>
+
+  <div id="login" class="card">
+    <h2 style="margin:0 0 6px">اكتب الرمز الظاهر على التلفزيون</h2>
+    <div class="sub">الرمز يحمي الفلاشة من أي جهاز ثاني في الشبكة</div>
+    <input id="code" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="الرمز">
+    <button class="primary" id="go">دخول</button>
+    <div id="loginErr" class="bad" style="margin-top:10px"></div>
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="card">
+      <div class="crumbs" id="crumbs"></div>
+      <div id="rootsBox"><div class="roots" id="roots"></div></div>
+      <div id="dirBox" class="hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <div class="muted" id="free"></div>
+          <button id="mk">+ مجلد جديد</button>
+        </div>
+        <div class="dirs" id="dirs"></div>
+        <div class="files" id="files"></div>
+      </div>
+    </div>
+
+    <div class="card" id="uploadCard">
+      <div class="drop" id="drop">
+        <b>اسحب الأفلام أو المجلدات هنا</b>
+        أو <button class="primary" id="pick">اختر ملفات</button> <button id="pickDir">اختر مجلد كامل</button>
+        <div class="muted" style="margin-top:10px;font-size:13px">الملفات تنكتب على الفلاشة بجودتها الأصلية. الفلاشة بنظام FAT32 ما تقبل ملف أكبر من 4GB.</div>
+        <input type="file" id="fileInput" multiple class="hidden">
+        <input type="file" id="dirInput" webkitdirectory multiple class="hidden">
+      </div>
+      <div class="q" id="queue"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var code = sessionStorageGet('dpcode') || '';
+  var cur = '';            // folder shown
+  var queue = [];          // {file, rel, el, state}
+  var busy = false;
+  function sessionStorageGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function sessionStorageSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+  function el(id) { return document.getElementById(id); }
+  function gb(n) { if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB'; if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB'; return Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'X-Code': code }, opts.headers || {});
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { var e = new Error(j.error || r.status); e.status = r.status; throw e; }
+        return j;
+      });
+    });
+  }
+  function login() {
+    code = el('code').value.trim() || code;
+    api('/api/hello').then(function (j) {
+      sessionStorageSet('dpcode', code);
+      el('device').textContent = 'متصل بـ ' + (j.device || 'التلفزيون');
+      el('login').classList.add('hidden'); el('app').classList.remove('hidden');
+      show('');
+    }).catch(function (e) { el('loginErr').textContent = e.status === 403 ? 'الرمز غير صحيح' : 'ما قدرت أتصل بالتلفزيون'; });
+  }
+  el('go').onclick = login;
+  el('code').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
+  if (code) login();
+
+  function crumbs(j) {
+    var c = el('crumbs'); c.innerHTML = '';
+    var a = document.createElement('a'); a.textContent = 'الأماكن'; a.onclick = function () { show(''); }; c.appendChild(a);
+    if (!j || !j.path) return;
+    var root = j.root || j.path;
+    var parts = j.path.substring(root.length).split('/').filter(Boolean);
+    var acc = root;
+    var add = function (label, p) {
+      var s = document.createElement('span'); s.textContent = '›'; c.appendChild(s);
+      var x = document.createElement('a'); x.textContent = label; x.onclick = function () { show(p); }; c.appendChild(x);
+    };
+    add(root.split('/').pop() || root, root);
+    parts.forEach(function (p) { acc = acc + '/' + p; add(p, acc); });
+  }
+  function show(path) {
+    cur = path;
+    api('/api/dirs?path=' + encodeURIComponent(path)).then(function (j) {
+      crumbs(path ? j : null);
+      el('uploadCard').classList.toggle('hidden', !path);
+      if (!path) {
+        el('rootsBox').classList.remove('hidden'); el('dirBox').classList.add('hidden');
+        var r = el('roots'); r.innerHTML = '';
+        j.roots.forEach(function (x) {
+          var t = document.createElement('button'); t.className = 'tile';
+          var used = x.total ? (1 - x.free / x.total) * 100 : 0;
+          t.innerHTML = '<b></b><span></span><div class="bar"><i></i></div>';
+          t.querySelector('b').textContent = x.name;
+          t.querySelector('span').textContent = 'متاح ' + gb(x.free) + ' من ' + gb(x.total);
+          t.querySelector('i').style.width = used + '%';
+          t.onclick = function () { show(x.path); };
+          r.appendChild(t);
+        });
+        if (j.roots.length === 1) show(j.roots[0].path);
+        return;
+      }
+      el('rootsBox').classList.add('hidden'); el('dirBox').classList.remove('hidden');
+      el('free').textContent = 'المساحة المتاحة: ' + gb(j.free);
+      var d = el('dirs'); d.innerHTML = '';
+      if (j.parent) {
+        var up = document.createElement('button'); up.className = 'tile'; up.innerHTML = '<b>↑ رجوع</b><span>المجلد السابق</span>';
+        up.onclick = function () { show(j.parent); }; d.appendChild(up);
+      }
+      j.dirs.forEach(function (n) {
+        var t = document.createElement('button'); t.className = 'tile'; t.innerHTML = '<b></b><span>مجلد</span>';
+        t.querySelector('b').textContent = n; t.onclick = function () { show(j.path + '/' + n); }; d.appendChild(t);
+      });
+      el('files').textContent = j.files.length ? j.files.map(function (f) { return f.name + '  ·  ' + gb(f.size); }).join('\n') : '';
+      el('files').style.whiteSpace = 'pre-line';
+    }).catch(function (e) { if (e.status === 403) location.reload(); });
+  }
+  el('mk').onclick = function () {
+    var n = prompt('اسم المجلد الجديد'); if (!n) return;
+    api('/api/mkdir?path=' + encodeURIComponent(cur) + '&name=' + encodeURIComponent(n), { method: 'POST' })
+      .then(function (j) { show(j.path); }).catch(function (e) { alert(e.message); });
+  };
+
+  // ---- adding files
+  el('pick').onclick = function () { el('fileInput').click(); };
+  el('pickDir').onclick = function () { el('dirInput').click(); };
+  el('fileInput').onchange = function () { add([].slice.call(this.files).map(function (f) { return { file: f, rel: '' }; })); this.value = ''; };
+  el('dirInput').onchange = function () {
+    add([].slice.call(this.files).map(function (f) { var p = (f.webkitRelativePath || f.name).split('/'); p.pop(); return { file: f, rel: p.join('/') }; }));
+    this.value = '';
+  };
+  var drop = el('drop');
+  ['dragenter', 'dragover'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function (e) {
+    var items = e.dataTransfer.items, found = [], pending = 0;
+    function walk(entry, rel) {
+      pending++;
+      if (entry.isFile) entry.file(function (f) { found.push({ file: f, rel: rel }); done(); }, done);
+      else if (entry.isDirectory) {
+        var reader = entry.createReader(), all = [];
+        var readMore = function () {
+          reader.readEntries(function (ents) {
+            if (!ents.length) { all.forEach(function (x) { walk(x, rel ? rel + '/' + entry.name : entry.name); }); done(); }
+            else { all = all.concat([].slice.call(ents)); readMore(); }
+          }, done);
+        };
+        readMore();
+      } else done();
+    }
+    function done() { pending--; if (pending === 0) add(found); }
+    if (items && items.length && items[0].webkitGetAsEntry) {
+      for (var i = 0; i < items.length; i++) { var en = items[i].webkitGetAsEntry(); if (en) walk(en, ''); }
+    } else add([].slice.call(e.dataTransfer.files).map(function (f) { return { file: f, rel: '' }; }));
+  });
+
+  function add(list) {
+    list.forEach(function (x) {
+      var d = document.createElement('div'); d.className = 'item';
+      d.innerHTML = '<div class="top"><span class="name"></span><span class="st muted">بالانتظار</span></div><div class="bar"><i></i></div>';
+      d.querySelector('.name').textContent = (x.rel ? x.rel + '/' : '') + x.file.name;
+      if (x.file.size >= 4294967296) d.querySelector('.st').textContent = 'بالانتظار · أكبر من 4GB (يحتاج exFAT)';
+      el('queue').appendChild(d);
+      queue.push({ file: x.file, rel: x.rel, el: d, dir: cur, state: 'wait' });
+    });
+    next();
+  }
+  function ensureDir(base, rel) {
+    if (!rel) return Promise.resolve(base);
+    var parts = rel.split('/'), p = Promise.resolve(base);
+    parts.forEach(function (n) {
+      p = p.then(function (b) { return api('/api/mkdir?path=' + encodeURIComponent(b) + '&name=' + encodeURIComponent(n), { method: 'POST' }).then(function (j) { return j.path; }); });
+    });
+    return p;
+  }
+  function next() {
+    if (busy) return;
+    var job = queue.find(function (j) { return j.state === 'wait'; });
+    if (!job) { show(cur); return; }
+    busy = true; job.state = 'run';
+    var st = job.el.querySelector('.st'), bar = job.el.querySelector('i');
+    ensureDir(job.dir, job.rel).then(function (dir) {
+      var x = new XMLHttpRequest();
+      var t0 = Date.now();
+      x.open('PUT', '/api/upload?path=' + encodeURIComponent(dir) + '&name=' + encodeURIComponent(job.file.name));
+      x.setRequestHeader('X-Code', code);
+      x.upload.onprogress = function (e) {
+        if (!e.lengthComputable) return;
+        var pct = e.loaded / e.total * 100, sec = (Date.now() - t0) / 1000, speed = e.loaded / Math.max(sec, 0.1);
+        bar.style.width = pct.toFixed(1) + '%';
+        st.textContent = pct.toFixed(0) + '% · ' + gb(speed) + '/ث · باقي ' + Math.max(0, Math.round((e.total - e.loaded) / speed)) + ' ث';
+      };
+      x.onload = function () {
+        var ok = x.status === 200, msg = '';
+        try { msg = JSON.parse(x.responseText).error || ''; } catch (e) {}
+        st.textContent = ok ? 'تم ✓' : ('فشل: ' + (msg || x.status)); st.className = 'st ' + (ok ? 'ok' : 'bad');
+        if (ok) bar.style.width = '100%';
+        job.state = ok ? 'ok' : 'bad'; busy = false; next();
+      };
+      x.onerror = function () { st.textContent = 'انقطع الاتصال'; st.className = 'st bad'; job.state = 'bad'; busy = false; next(); };
+      x.send(job.file);
+    }).catch(function (e) { st.textContent = 'فشل: ' + e.message; st.className = 'st bad'; job.state = 'bad'; busy = false; next(); });
+  }
+  window.addEventListener('beforeunload', function (e) { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+})();
+</script>
+</body>
+</html>

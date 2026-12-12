@@ -96,6 +96,8 @@ class UsbLibraryActivity : Activity() {
             head.addView(Ui.button(c, L.s("السماح بكل الملفات", "Allow all files"), false) { FileBrowserActivity.askAllFiles(this) },
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         }
+        head.addView(Ui.button(c, L.s("إرسال من الكمبيوتر", "From computer"), false) { startActivity(Intent(this, UploadActivity::class.java)) },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         head.addView(Ui.button(c, L.s("المجلدات", "Folders"), false) { startActivity(Intent(this, FileBrowserActivity::class.java)) },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         head.addView(Ui.button(c, L.s("تحديث", "Refresh"), false) { scan() })
